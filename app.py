@@ -1,34 +1,32 @@
 """Streamlit interface. Run with: streamlit run app.py"""
 
-from __future__ import annotations
-
 from datetime import datetime
 
 import pandas as pd
 import streamlit as st
 
 import database
-from ml.predictor import Predictor
-from ml.validation import FIELD_LABELS, InputError
+from ml.predictor import FIELD_LABELS, check_input, load_model, predict
 
 st.set_page_config(page_title="Praemonitus", layout="centered")
 
 
 @st.cache_resource
-def get_predictor() -> Predictor:
-    """Loaded once per server process; Streamlit re-runs this script on every interaction."""
-    return Predictor()
+def get_model():
+    """Load the model once per server process; Streamlit re-runs this script on every click."""
+    return load_model()
 
 
-predictor = get_predictor()
-card = predictor.card
+model, card = get_model()
 ranges = card["training_ranges"]
+# Read on every run of the script, so the tests can use a temporary database.
+db_path = database.DEFAULT_DB_PATH
 
 st.title("Praemonitus")
 st.caption("Machine failure prediction from process parameters (AI4I 2020 data)")
 
 with st.form("prediction"):
-    product_type = st.selectbox(FIELD_LABELS["type"], ["L", "M", "H"], index=1, key="type")
+    raw = {"type": st.selectbox(FIELD_LABELS["type"], ["L", "M", "H"], index=1, key="type")}
     cols = st.columns(2)
     defaults = {
         "air_temp_k": 300.0,
@@ -37,10 +35,9 @@ with st.form("prediction"):
         "torque_nm": 40.0,
         "tool_wear_min": 100.0,
     }
-    values = {}
     for i, name in enumerate(defaults):
         bounds = ranges[name]
-        values[name] = cols[i % 2].number_input(
+        raw[name] = cols[i % 2].number_input(
             FIELD_LABELS[name],
             value=defaults[name],
             step=0.1 if "temp" in name else 1.0,
@@ -51,34 +48,34 @@ with st.form("prediction"):
     submitted = st.form_submit_button("Predict")
 
 if submitted:
-    try:
-        result = predictor.predict({"type": product_type, **values}, source="streamlit")
-    except InputError as exc:
-        for message in exc.messages:
-            st.error(message)
+    values, errors = check_input(raw)
+    if errors:
+        for error in errors:
+            st.error(error)
     else:
-        if result.prediction:
+        result = predict(model, card, values)
+        database.save_prediction(db_path, result, "streamlit")
+        probability = result["probability"]
+        if result["prediction"]:
             st.error(f"FAILURE expected - stop the process and inspect the machine "
-                     f"(probability {result.probability:.1%})")
+                     f"(probability {probability:.1%})")
         else:
-            st.success(f"No failure expected (probability {result.probability:.1%})")
-        st.metric("Failure probability", f"{result.probability:.1%}",
-                  help=f"Decision threshold {result.threshold:.3f}")
+            st.success(f"No failure expected (probability {probability:.1%})")
+        st.metric("Failure probability", f"{probability:.1%}",
+                  help=f"Decision threshold {result['threshold']:.3f}")
+        derived = result["derived"]
         c1, c2, c3 = st.columns(3)
-        c1.metric("Temperature difference", f"{result.derived['temp_diff_k']:.1f} K")
-        c2.metric("Power", f"{result.derived['power_w']:.0f} W")
-        c3.metric("Tool strain", f"{result.derived['strain_min_nm']:.0f} min*Nm")
-        if result.out_of_range:
-            st.warning(
-                "Outside the training data range: "
-                + ", ".join(FIELD_LABELS[f] for f in result.out_of_range_fields)
-                + ". The prediction is less reliable."
-            )
+        c1.metric("Temperature difference", f"{derived['temp_diff_k']:.1f} K")
+        c2.metric("Power", f"{derived['power_w']:.0f} W")
+        c3.metric("Tool strain", f"{derived['strain_min_nm']:.0f} min*Nm")
+        if result["out_of_range_fields"]:
+            labels = ", ".join(FIELD_LABELS[name] for name in result["out_of_range_fields"])
+            st.warning(f"Outside the training data range: {labels}. The prediction is less reliable.")
 
 st.subheader("History")
 only = st.radio("Show", ["all", "failures", "no failures"], horizontal=True, key="filter")
 filter_value = {"all": None, "failures": 1, "no failures": 0}[only]
-history = database.get_history(50, prediction=filter_value, db_path=predictor.db_path)
+history = database.get_history(db_path, 50, prediction=filter_value)
 if history:
     frame = pd.DataFrame(history)
     frame["created_at"] = [
@@ -93,7 +90,7 @@ else:
     st.info("No predictions yet.")
 st.download_button(
     "Export history to CSV",
-    database.history_csv_text(db_path=predictor.db_path),
+    database.history_csv_text(db_path),
     file_name="predictions.csv",
     mime="text/csv",
 )
