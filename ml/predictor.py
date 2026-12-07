@@ -9,6 +9,7 @@ but they are flagged, because the prediction is less reliable there.
 import json
 import math
 import time
+from pathlib import Path
 
 import joblib
 import pandas as pd
@@ -56,8 +57,11 @@ def check_input(raw):
     """Check all six inputs. Returns (values, errors); the input is valid when errors is empty."""
     values = {}
     errors = []
-    for name in FIELD_LABELS:
-        value, error = check_field(name, raw.get(name))
+    for name, label in FIELD_LABELS.items():
+        if name not in raw:
+            errors.append(f"{label}: missing")
+            continue
+        value, error = check_field(name, raw[name])
         if error:
             errors.append(error)
         else:
@@ -80,7 +84,7 @@ def load_model(model_path=MODEL_PATH, card_path=CARD_PATH):
     A joblib file is a pickle and can run code when it is loaded, so the SHA-256 of the
     file is compared with the one in the card first.
     """
-    card = json.loads(card_path.read_text(encoding="utf-8"))
+    card = json.loads(Path(card_path).read_text(encoding="utf-8"))
     actual = sha256_file(model_path)
     if actual != card["model_sha256"]:
         raise ValueError(

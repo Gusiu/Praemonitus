@@ -8,6 +8,7 @@ data/raw/ai4i2020.csv. The result is always the same (fixed random_state everywh
 import json
 import platform
 import time
+from pathlib import Path
 from datetime import datetime, timezone
 
 import joblib
@@ -348,11 +349,12 @@ def save_model(model, card, model_path=MODEL_PATH, card_path=CARD_PATH):
     The card stores the SHA-256 of the model file, so the application can check that it
     loads exactly this file.
     """
+    model_path = Path(model_path)
     model_path.parent.mkdir(exist_ok=True)
     joblib.dump(model, model_path, compress=3)
     file_hash = sha256_file(model_path)
     card = {"model_id": file_hash[:12], **card, "model_sha256": file_hash}
-    card_path.write_text(json.dumps(card, indent=2) + "\n", encoding="utf-8")
+    Path(card_path).write_text(json.dumps(card, indent=2) + "\n", encoding="utf-8")
     return card
 
 

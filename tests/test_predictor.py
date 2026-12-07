@@ -61,9 +61,9 @@ def test_error_messages_name_the_field_and_the_rule():
 
 def test_missing_and_extra_fields_are_rejected():
     _, errors = check_input({k: v for k, v in VALID.items() if k != "torque_nm"})
-    assert errors
+    assert errors == ["Torque [Nm]: missing"]
     _, errors = check_input({**VALID, "operator": "Jan"})
-    assert errors
+    assert errors == ["operator: unknown field"]
 
 
 def test_boundaries():

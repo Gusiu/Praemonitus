@@ -104,7 +104,8 @@ def history_csv_text(db_path):
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\n")
     writer.writerow(COLUMNS)
-    writer.writerows(rows)
+    # Values by column name, so they always match the header.
+    writer.writerows([row[column] for column in COLUMNS] for row in rows)
     return buffer.getvalue()
 
 

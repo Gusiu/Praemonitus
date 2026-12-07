@@ -1,5 +1,8 @@
 import csv
+import io
 import json
+import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -45,6 +48,21 @@ def test_export_csv(db, tmp_path):
         rows = list(csv.DictReader(handle))
     assert [r["source"] for r in rows] == ["cli", "batch"]
     assert list(rows[0]) == database.COLUMNS
+
+
+def test_export_follows_columns_not_table_order(tmp_path):
+    # A table with the same columns in another order must still export under the right headers.
+    db = tmp_path / "reordered.db"
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute(
+            "CREATE TABLE predictions (source TEXT, id INTEGER PRIMARY KEY, created_at TEXT,"
+            " model_id TEXT, input_json TEXT, probability REAL, threshold REAL,"
+            " prediction INTEGER, out_of_range INTEGER, latency_ms REAL)"
+        )
+        conn.commit()
+    save(db, 1)
+    rows = list(csv.DictReader(io.StringIO(database.history_csv_text(db))))
+    assert rows[0]["source"] == "cli" and rows[0]["id"] == "1"
 
 
 def test_sql_injection_is_stored_as_text(db):

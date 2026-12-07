@@ -17,8 +17,9 @@ def small_model():
 
 def test_identical_predictions_after_reload(small_model, tmp_path):
     model, X_test = small_model
-    save_model(model, {"threshold": 0.3}, tmp_path / "m.joblib", tmp_path / "c.json")
-    loaded, _ = load_model(tmp_path / "m.joblib", tmp_path / "c.json")
+    # Paths given as text, as a script could pass them.
+    save_model(model, {"threshold": 0.3}, str(tmp_path / "m.joblib"), str(tmp_path / "c.json"))
+    loaded, _ = load_model(str(tmp_path / "m.joblib"), str(tmp_path / "c.json"))
     np.testing.assert_array_equal(model.predict_proba(X_test), loaded.predict_proba(X_test))
     np.testing.assert_array_equal(model.predict(X_test), loaded.predict(X_test))
 
