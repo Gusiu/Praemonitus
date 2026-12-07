@@ -137,7 +137,7 @@ def column_dictionary():
         ("Product ID", "product_id", "str", "-",
          "Variant letter followed by a serial number", "identifier"),
         ("Type", "type", "category", "-",
-         "Product quality variant: L (low, 50%), M (medium, 30%), H (high, 20%)", "feature"),
+         "Product quality variant: L (low, 60%), M (medium, 30%), H (high, 10%)", "feature"),
         ("Air temperature [K]", "air_temp_k", "float", "K",
          "Ambient air temperature", "feature"),
         ("Process temperature [K]", "process_temp_k", "float", "K",
