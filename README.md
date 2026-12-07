@@ -33,7 +33,7 @@ respect to the inputs. Details: `notebooks/analysis_and_model.ipynb`.
 
 - Python 3.12
 - the libraries pinned in `requirements.txt`: pandas, NumPy, scikit-learn
-  1.9.1, SciPy, matplotlib, seaborn, joblib, Pydantic, Streamlit, pytest,
+  1.9.1, SciPy, matplotlib, seaborn, joblib, Streamlit, pytest,
   Jupyter (nbconvert, nbformat, ipykernel); `sqlite3` from the standard library
 
 ## Installation
@@ -100,12 +100,10 @@ and the Streamlit app (`streamlit.testing.v1.AppTest`).
 app.py                  Streamlit interface
 cli.py                  console interface
 database.py             SQLite log of predictions
-ml/data.py              loading, checksum, column names, split, quality checks
-ml/features.py          feature sets and preprocessing (inside the Pipeline)
-ml/train.py             model comparison, threshold, final model, model card
+ml/data.py              loading, checksum, split, derived features, data checks
+ml/train.py             pipeline, model comparison, threshold, final model, model card
 ml/evaluate.py          metrics, cost scorer, plots, error analysis
-ml/validation.py        input validation (Pydantic)
-ml/predictor.py         shared prediction core
+ml/predictor.py         input checks, model loading, prediction
 models/                 model.joblib and model_card.json
 notebooks/              analysis_and_model.ipynb
 data/raw/ai4i2020.csv   original data; data/SOURCE.md attribution
