@@ -11,8 +11,7 @@ import joblib
 import pandas as pd
 
 import database
-from ml.data import INPUT_FEATURES, sha256_file
-from ml.features import compute_derived
+from ml.data import INPUT_FEATURES, compute_derived, sha256_file
 from ml.validation import ProcessInput, out_of_range_fields, validate_input
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent

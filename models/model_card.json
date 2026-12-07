@@ -1,11 +1,11 @@
 {
-  "model_id": "5322a5e0907f",
-  "trained_at": "2026-11-04T23:29:52+00:00",
+  "model_id": "1d8af36dbf2d",
+  "trained_at": "2026-12-07T15:43:41+00:00",
   "model": "Random forest",
   "model_key": "rf",
   "feature_set": "physics",
   "best_params": {},
-  "python_version": "3.12.3",
+  "python_version": "3.12.0",
   "sklearn_version": "1.9.1",
   "data_sha256": "dc6630cd9b1f0f853922fad78a1b6436570d3f1ec863f1dd5c4340ac56bc8a8e",
   "train_rows": 8000,
@@ -95,5 +95,5 @@
     "cost": 125.0,
     "cost_per_1000": 62.5
   },
-  "model_sha256": "5322a5e0907f640a617df92fe99919f932fb744fda0705c897a61f247b9eace0"
+  "model_sha256": "1d8af36dbf2d2b6f0667f77c05a1f8f1e71bcc8723d5113bb91996d428248054"
 }

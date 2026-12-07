@@ -1,23 +1,21 @@
-"""Model comparison, threshold tuning, final training and model export.
+"""Training: compare models with cross-validation, choose the decision threshold, train the
+final model, test it once and save it together with its model card.
 
-Run ``python -m ml.train`` to reproduce models/model.joblib and
-models/model_card.json deterministically from data/raw/ai4i2020.csv.
+Run ``python -m ml.train`` to rebuild models/model.joblib and models/model_card.json from
+data/raw/ai4i2020.csv. The result is always the same (fixed random_state everywhere).
 """
 
-from __future__ import annotations
-
-import hashlib
 import json
 import platform
 import time
 from datetime import datetime, timezone
-from pathlib import Path
 
 import joblib
 import numpy as np
 import pandas as pd
 import sklearn
 from sklearn.base import clone
+from sklearn.compose import ColumnTransformer
 from sklearn.dummy import DummyClassifier
 from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
@@ -28,9 +26,26 @@ from sklearn.model_selection import (
     cross_validate,
 )
 from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, StandardScaler
 from sklearn.tree import DecisionTreeClassifier
 
-from ml import data as D
+from ml.data import (
+    CARD_PATH,
+    CATEGORICAL_FEATURES,
+    DERIVED_FEATURES,
+    EXPECTED_SHA256,
+    INPUT_FEATURES,
+    MODEL_PATH,
+    NUMERIC_FEATURES,
+    PRODUCT_TYPES,
+    RANDOM_STATE,
+    add_physics_features,
+    features_and_target,
+    load_raw,
+    physics_feature_names,
+    sha256_file,
+    split_train_test,
+)
 from ml.evaluate import (
     COST_RATIOS,
     CV_SCORING,
@@ -40,19 +55,26 @@ from ml.evaluate import (
     decision_scorers,
     metrics_at_threshold,
 )
-from ml.features import FEATURE_SETS, feature_step, preprocessor
 
-MODELS_DIR = D.PROJECT_ROOT / "models"
-MODEL_PATH = MODELS_DIR / "model.joblib"
-CARD_PATH = MODELS_DIR / "model_card.json"
-
-N_SPLITS = 5
+# The same 5 folds for every model, so all models are compared on the same data.
+FOLDS = StratifiedKFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
+# Number of candidate thresholds checked when the decision threshold is tuned.
 N_THRESHOLDS = 200
 
-# Frozen after the cross-validated comparison on the training set (notebook chapter 6).
+# Numeric columns of the two feature sets; both also get the one-hot encoded product type.
+FEATURE_SETS = {
+    "raw": NUMERIC_FEATURES,
+    "physics": NUMERIC_FEATURES + DERIVED_FEATURES,
+}
+
+# Chosen after the cross-validated comparison on the training set (notebook chapter 6).
 SELECTED_MODEL = "rf"
 SELECTED_FEATURE_SET = "physics"
 
+# The compared models: name for the tables, the classifier, whether the numeric columns are
+# standardised (only logistic regression needs it), the hyperparameters tried in the grid
+# search and how easy the model is to interpret. class_weight gives the rare failures
+# (about 3% of the runs) more weight.
 MODEL_SPECS = {
     "dummy": {
         "label": "Dummy (most frequent)",
@@ -70,7 +92,7 @@ MODEL_SPECS = {
     },
     "tree": {
         "label": "Decision tree",
-        "estimator": DecisionTreeClassifier(class_weight="balanced", random_state=D.RANDOM_STATE),
+        "estimator": DecisionTreeClassifier(class_weight="balanced", random_state=RANDOM_STATE),
         "scale": False,
         "grid": {"clf__max_depth": [3, 4, 5, 6, 8]},
         "interpretability": "high (rules)",
@@ -80,7 +102,7 @@ MODEL_SPECS = {
         "estimator": RandomForestClassifier(
             n_estimators=300,
             class_weight="balanced_subsample",
-            random_state=D.RANDOM_STATE,
+            random_state=RANDOM_STATE,
             n_jobs=-1,
         ),
         "scale": False,
@@ -89,7 +111,7 @@ MODEL_SPECS = {
     },
     "hgb": {
         "label": "Hist gradient boosting",
-        "estimator": HistGradientBoostingClassifier(random_state=D.RANDOM_STATE),
+        "estimator": HistGradientBoostingClassifier(random_state=RANDOM_STATE),
         "scale": False,
         "grid": {"clf__learning_rate": [0.05, 0.1], "clf__max_depth": [3, None]},
         "interpretability": "low (ensemble)",
@@ -97,35 +119,48 @@ MODEL_SPECS = {
 }
 
 
-def cv_splitter() -> StratifiedKFold:
-    """The same folds for every model."""
-    return StratifiedKFold(n_splits=N_SPLITS, shuffle=True, random_state=D.RANDOM_STATE)
+def build_pipeline(model_key, feature_set):
+    """Model pipeline: features -> scaling and one-hot encoding -> classifier.
 
-
-def build_pipeline(model_key: str, feature_set: str) -> Pipeline:
-    spec = MODEL_SPECS[model_key]
-    return Pipeline(
-        [
-            ("features", feature_step(feature_set)),
-            ("prep", preprocessor(feature_set, scale=spec["scale"])),
-            ("clf", clone(spec["estimator"])),
-        ]
-    )
-
-
-def load_split() -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Load the verified data and split it before anything else."""
-    return D.split_train_test(D.load_raw())
-
-
-def compare_models(train_df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
-    """Grid search with PR-AUC for every model and feature set on the same folds.
-
-    Recall, precision and F1 in this table use the default 0.5 threshold; the
-    cost-based threshold is evaluated separately in :func:`compare_thresholds`.
+    All preprocessing is inside the pipeline, so in cross-validation it is fitted only on the
+    training folds, and the application computes the features with the same code as training.
     """
-    X, y = D.features_and_target(train_df)
-    rows, best = [], {}
+    spec = MODEL_SPECS[model_key]
+    numeric_columns = FEATURE_SETS[feature_set]  # KeyError for an unknown feature set
+
+    # "physics" adds the derived features; "raw" passes the inputs on unchanged.
+    if feature_set == "physics":
+        features = FunctionTransformer(
+            add_physics_features, feature_names_out=physics_feature_names
+        )
+    else:
+        features = "passthrough"
+
+    # Only the listed columns are kept: identifiers and failure flags never reach the model.
+    prep = ColumnTransformer(
+        [
+            ("num", StandardScaler() if spec["scale"] else "passthrough", numeric_columns),
+            (
+                "cat",
+                OneHotEncoder(categories=[list(PRODUCT_TYPES)], handle_unknown="error"),
+                CATEGORICAL_FEATURES,
+            ),
+        ],
+        verbose_feature_names_out=False,
+    )
+    return Pipeline([("features", features), ("prep", prep), ("clf", clone(spec["estimator"]))])
+
+
+def compare_models(train_df):
+    """Grid search for every model and feature set, scored by PR-AUC on the same folds.
+
+    Recall, precision and F1 in this table use the default 0.5 threshold; the cost-based
+    threshold is compared later in compare_thresholds. Returns the table and the best
+    pipeline of each (model, feature set) pair.
+    """
+    X, y = features_and_target(train_df)
+    rows = []
+    best = {}
     for model_key, spec in MODEL_SPECS.items():
         for feature_set in FEATURE_SETS:
             search = GridSearchCV(
@@ -133,19 +168,20 @@ def compare_models(train_df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
                 param_grid=spec["grid"] or [{}],
                 scoring=CV_SCORING,
                 refit="pr_auc",
-                cv=cv_splitter(),
-                n_jobs=-1 if model_key != "rf" else 1,
+                cv=FOLDS,
+                # The random forest already trains its trees on all cores,
+                # so its search runs one fit at a time.
+                n_jobs=1 if model_key == "rf" else -1,
             )
             search.fit(X, y)
-            idx = search.best_index_
-            params = {k.replace("clf__", ""): v for k, v in search.best_params_.items()}
+            params = {name.replace("clf__", ""): value for name, value in search.best_params_.items()}
             rows.append(
                 {
                     "model": model_key,
                     "label": spec["label"],
                     "feature_set": feature_set,
                     "best_params": json.dumps(params),
-                    **cv_summary(search.cv_results_, idx, CV_SCORING),
+                    **cv_summary(search.cv_results_, search.best_index_, CV_SCORING),
                 }
             )
             best[(model_key, feature_set)] = search.best_estimator_
@@ -153,51 +189,56 @@ def compare_models(train_df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     return table, best
 
 
-def tuned(estimator, fn_cost: float = DEFAULT_COST_RATIO) -> TunedThresholdClassifierCV:
-    """Wrap a pipeline so that the threshold minimises the cost on training folds."""
+def with_tuned_threshold(pipeline, fn_cost=DEFAULT_COST_RATIO):
+    """Wrap a pipeline so that its decision threshold minimises the cost of errors.
+
+    fit() chooses the threshold on cross-validation folds of the data it gets and then
+    refits the pipeline on all of that data.
+    """
     return TunedThresholdClassifierCV(
-        clone(estimator),
+        clone(pipeline),
         scoring=cost_scorer(fn_cost),
-        cv=cv_splitter(),
+        cv=FOLDS,
         thresholds=N_THRESHOLDS,
         refit=True,
         store_cv_results=True,
     )
 
 
-def _prediction_latency_ms(estimator, X: pd.DataFrame, repeats: int = 30) -> float:
+def prediction_time_ms(model, X, repeats=30):
+    """Median time of predicting a single row, in milliseconds."""
     row = X.iloc[[0]]
     times = []
     for _ in range(repeats):
         start = time.perf_counter()
-        estimator.predict_proba(row)
+        model.predict_proba(row)
         times.append((time.perf_counter() - start) * 1000)
     return float(np.median(times))
 
 
-def compare_thresholds(
-    train_df: pd.DataFrame, best: dict, fn_cost: float = DEFAULT_COST_RATIO
-) -> pd.DataFrame:
-    """Nested CV: the outer folds score the model with a threshold tuned on inner folds.
+def compare_thresholds(train_df, best, fn_cost=DEFAULT_COST_RATIO):
+    """Nested cross-validation: each outer fold scores a model whose threshold was tuned
+    on the inner folds only.
 
-    This gives honest estimates of recall, false alarms and cost at the
-    cost-based threshold, plus the spread of thresholds between folds.
+    This gives honest estimates of recall, false alarms and cost at the cost-based
+    threshold, and shows how much the threshold varies between folds.
     """
-    X, y = D.features_and_target(train_df)
+    X, y = features_and_target(train_df)
+    scorers = decision_scorers(fn_cost)
     rows = []
-    for (model_key, feature_set), estimator in best.items():
+    for (model_key, feature_set), pipeline in best.items():
         if model_key == "dummy":
             continue
         result = cross_validate(
-            tuned(estimator, fn_cost),
+            with_tuned_threshold(pipeline, fn_cost),
             X,
             y,
-            cv=cv_splitter(),
-            scoring=decision_scorers(fn_cost),
+            cv=FOLDS,
+            scoring=scorers,
             return_estimator=True,
             n_jobs=1 if model_key == "rf" else -1,
         )
-        thresholds = [est.best_threshold_ for est in result["estimator"]]
+        thresholds = [model.best_threshold_ for model in result["estimator"]]
         row = {
             "model": model_key,
             "label": MODEL_SPECS[model_key]["label"],
@@ -205,30 +246,35 @@ def compare_thresholds(
             "threshold_mean": float(np.mean(thresholds)),
             "threshold_std": float(np.std(thresholds)),
         }
-        for metric in decision_scorers(fn_cost):
+        for metric in scorers:
             values = result[f"test_{metric}"]
             row[f"{metric}_mean"] = float(np.mean(values))
             row[f"{metric}_std"] = float(np.std(values))
-        row["latency_ms"] = _prediction_latency_ms(estimator, X)
+        row["latency_ms"] = prediction_time_ms(pipeline, X)
         row["interpretability"] = MODEL_SPECS[model_key]["interpretability"]
         rows.append(row)
     return pd.DataFrame(rows).sort_values("cost_per_1000_mean").reset_index(drop=True)
 
 
-def fit_final(train_df: pd.DataFrame, best: dict, fn_cost: float = DEFAULT_COST_RATIO):
-    """The frozen choice: selected pipeline with a cost-tuned threshold, fitted on all training data."""
-    X, y = D.features_and_target(train_df)
-    model = tuned(best[(SELECTED_MODEL, SELECTED_FEATURE_SET)], fn_cost)
+def fit_final(train_df, best, fn_cost=DEFAULT_COST_RATIO):
+    """The selected pipeline with a cost-tuned threshold, trained on the whole training set."""
+    X, y = features_and_target(train_df)
+    model = with_tuned_threshold(best[(SELECTED_MODEL, SELECTED_FEATURE_SET)], fn_cost)
     model.fit(X, y)
     return model
 
 
-def cost_sensitivity(train_df: pd.DataFrame, best: dict, ratios=COST_RATIOS) -> tuple[pd.DataFrame, dict]:
-    """Threshold and cross-validated cost of the selected model for several FN:FP ratios."""
-    X, y = D.features_and_target(train_df)
-    rows, models = [], {}
+def cost_sensitivity(train_df, best, ratios=COST_RATIOS):
+    """Threshold and cross-validated cost of the selected model for several FN:FP cost ratios.
+
+    Returns the table and the fitted model for each ratio.
+    """
+    X, y = features_and_target(train_df)
+    rows = []
+    models = {}
     for ratio in ratios:
-        model = tuned(best[(SELECTED_MODEL, SELECTED_FEATURE_SET)], ratio).fit(X, y)
+        model = with_tuned_threshold(best[(SELECTED_MODEL, SELECTED_FEATURE_SET)], ratio)
+        model.fit(X, y)
         models[ratio] = model
         rows.append(
             {
@@ -240,41 +286,32 @@ def cost_sensitivity(train_df: pd.DataFrame, best: dict, ratios=COST_RATIOS) -> 
     return pd.DataFrame(rows), models
 
 
-def evaluate_on_test(model, test_df: pd.DataFrame, fn_cost: float = DEFAULT_COST_RATIO) -> dict:
-    """Evaluate the frozen model and threshold on the test set."""
-    X, y = D.features_and_target(test_df)
-    proba = model.predict_proba(X)[:, 1]
-    return metrics_at_threshold(y, proba, model.best_threshold_, fn_cost=fn_cost)
+def evaluate_on_test(model, test_df, fn_cost=DEFAULT_COST_RATIO):
+    """Metrics of the final model and its threshold on the test set."""
+    X, y = features_and_target(test_df)
+    probability = model.predict_proba(X)[:, 1]
+    return metrics_at_threshold(y, probability, model.best_threshold_, fn_cost=fn_cost)
 
 
-def training_ranges(train_df: pd.DataFrame) -> dict:
+def training_ranges(train_df):
+    """Minimum and maximum of each numeric input in the training data.
+
+    The application warns when an input is outside this range.
+    """
     return {
-        col: {"min": float(train_df[col].min()), "max": float(train_df[col].max())}
-        for col in D.NUMERIC_FEATURES
+        column: {"min": float(train_df[column].min()), "max": float(train_df[column].max())}
+        for column in NUMERIC_FEATURES
     }
 
 
-def save_model(model, card: dict, model_path: Path = MODEL_PATH, card_path: Path = CARD_PATH) -> dict:
-    """Write the estimator and its card; the card stores the SHA-256 of the model file."""
-    model_path = Path(model_path)
-    card_path = Path(card_path)
-    model_path.parent.mkdir(parents=True, exist_ok=True)
-    joblib.dump(model, model_path, compress=3)
-    file_hash = D.sha256_file(model_path)
-    card = {"model_id": file_hash[:12], **card, "model_sha256": file_hash}
-    card_path.write_text(json.dumps(card, indent=2) + "\n", encoding="utf-8")
-    return card
+def selected_row(table):
+    """The row of the selected model and feature set in a comparison table, as a dict."""
+    chosen = (table["model"] == SELECTED_MODEL) & (table["feature_set"] == SELECTED_FEATURE_SET)
+    return table[chosen].iloc[0].to_dict()
 
 
-def build_card(
-    model,
-    train_df: pd.DataFrame,
-    test_df: pd.DataFrame,
-    cv_row: dict,
-    threshold_row: dict,
-    test_metrics: dict,
-    sensitivity: pd.DataFrame,
-) -> dict:
+def build_card(model, train_df, test_df, cv_row, threshold_row, test_metrics, sensitivity):
+    """Model card: what was trained, on which data, with which threshold and results."""
     return {
         "trained_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
         "model": MODEL_SPECS[SELECTED_MODEL]["label"],
@@ -283,10 +320,10 @@ def build_card(
         "best_params": json.loads(cv_row["best_params"]),
         "python_version": platform.python_version(),
         "sklearn_version": sklearn.__version__,
-        "data_sha256": D.EXPECTED_SHA256,
-        "train_rows": int(len(train_df)),
-        "test_rows": int(len(test_df)),
-        "input_features": D.INPUT_FEATURES,
+        "data_sha256": EXPECTED_SHA256,
+        "train_rows": len(train_df),
+        "test_rows": len(test_df),
+        "input_features": INPUT_FEATURES,
         "model_features": FEATURE_SETS[SELECTED_FEATURE_SET] + ["type"],
         "training_ranges": training_ranges(train_df),
         "threshold": float(model.best_threshold_),
@@ -305,43 +342,63 @@ def build_card(
     }
 
 
-def run(verbose: bool = True) -> dict:
-    """Full reproducible pipeline: split, compare, tune, fit, test once, save."""
-    train_df, test_df = load_split()
+def save_model(model, card, model_path=MODEL_PATH, card_path=CARD_PATH):
+    """Save the model with joblib and the card as JSON.
+
+    The card stores the SHA-256 of the model file, so the application can check that it
+    loads exactly this file.
+    """
+    model_path.parent.mkdir(exist_ok=True)
+    joblib.dump(model, model_path, compress=3)
+    file_hash = sha256_file(model_path)
+    card = {"model_id": file_hash[:12], **card, "model_sha256": file_hash}
+    card_path.write_text(json.dumps(card, indent=2) + "\n", encoding="utf-8")
+    return card
+
+
+def main() -> None:
+    # Step 1: load the data (checksum checked) and split it 80/20 before anything else.
+    train_df, test_df = split_train_test(load_raw())
+
+    # Step 2: compare 5 models x 2 feature sets with 5-fold cross-validation (PR-AUC).
     cv_table, best = compare_models(train_df)
+
+    # Step 3: the same models with a cost-based threshold, in nested cross-validation.
     threshold_table = compare_thresholds(train_df, best)
+
+    # Step 4: train the selected model on the whole training set, threshold tuned on its folds.
     model = fit_final(train_df, best)
+
+    # Step 5: how the threshold changes when a missed failure costs 5, 10 or 20 false alarms.
     sensitivity, _ = cost_sensitivity(train_df, best)
+
+    # Step 6: the test set is used once, after every choice has been made.
     test_metrics = evaluate_on_test(model, test_df)
 
-    def pick(table):
-        mask = (table["model"] == SELECTED_MODEL) & (table["feature_set"] == SELECTED_FEATURE_SET)
-        return table[mask].iloc[0].to_dict()
-
+    # Step 7: save the model and its card.
     card = build_card(
-        model, train_df, test_df, pick(cv_table), pick(threshold_table), test_metrics, sensitivity
+        model,
+        train_df,
+        test_df,
+        selected_row(cv_table),
+        selected_row(threshold_table),
+        test_metrics,
+        sensitivity,
     )
     card = save_model(model, card)
-    if verbose:
-        pd.set_option("display.width", 200)
-        print(cv_table[["label", "feature_set", "pr_auc_mean", "pr_auc_std", "roc_auc_mean"]])
-        print(threshold_table[["label", "feature_set", "threshold_mean", "recall_mean",
-                               "fp_per_1000_mean", "cost_per_1000_mean"]])
-        print(sensitivity)
-        print(json.dumps(test_metrics, indent=2))
-        print(f"Saved {MODEL_PATH} (model_id {card['model_id']})")
-    return {
-        "train_df": train_df,
-        "test_df": test_df,
-        "cv_table": cv_table,
-        "best": best,
-        "threshold_table": threshold_table,
-        "model": model,
-        "sensitivity": sensitivity,
-        "test_metrics": test_metrics,
-        "card": card,
-    }
+
+    pd.set_option("display.width", 200)
+    print(cv_table[["label", "feature_set", "pr_auc_mean", "pr_auc_std", "roc_auc_mean"]])
+    print(
+        threshold_table[
+            ["label", "feature_set", "threshold_mean", "recall_mean",
+             "fp_per_1000_mean", "cost_per_1000_mean"]
+        ]
+    )
+    print(sensitivity)
+    print(json.dumps(test_metrics, indent=2))
+    print(f"Saved {MODEL_PATH} (model_id {card['model_id']})")
 
 
 if __name__ == "__main__":
-    run()
+    main()
