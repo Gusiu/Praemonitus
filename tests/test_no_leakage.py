@@ -2,8 +2,7 @@ import pandas as pd
 import pytest
 
 from ml import data as D
-from ml.features import FEATURE_SETS
-from ml.train import MODEL_SPECS, build_pipeline
+from ml.train import FEATURE_SETS, MODEL_SPECS, build_pipeline
 
 FORBIDDEN = set(D.ID_COLUMNS) | set(D.FAILURE_MODE_COLUMNS) | {D.TARGET}
 
@@ -19,6 +18,11 @@ def test_feature_lists_have_no_ids_or_flags():
 def test_preprocessing_is_inside_pipeline(model_key, feature_set):
     pipe = build_pipeline(model_key, feature_set)
     assert [name for name, _ in pipe.steps] == ["features", "prep", "clf"]
+
+
+def test_unknown_feature_set_is_rejected():
+    with pytest.raises(KeyError):
+        build_pipeline("tree", "magic")
 
 
 def test_pipeline_ignores_forbidden_columns():

@@ -43,3 +43,4 @@ def test_rejects_negative_tool_wear(app):
     app.number_input(key="tool_wear_min").set_value(-5.0)
     app.button[0].click().run()
     assert any("Tool wear" in e.value for e in app.error)
+    assert app.info[0].value == "No predictions yet."

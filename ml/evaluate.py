@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import matplotlib
@@ -143,12 +142,6 @@ def tree_thresholds(tree, feature_names) -> pd.DataFrame:
 
 def tree_rules_text(tree, feature_names, decimals: int = 1) -> str:
     return export_text(tree, feature_names=list(feature_names), decimals=decimals)
-
-
-def parse_rule_thresholds(text: str) -> list[tuple[str, float]]:
-    """Extract (feature, threshold) pairs from export_text output."""
-    pattern = re.compile(r"([a-z_]+)\s*(?:<=|>)\s*(-?[0-9.]+)")
-    return [(m.group(1), float(m.group(2))) for m in pattern.finditer(text)]
 
 
 def save_figure(fig, path: str | Path) -> None:
