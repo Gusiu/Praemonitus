@@ -54,7 +54,7 @@ if submitted:
             st.error(error)
     else:
         result = predict(model, card, values)
-        database.save_prediction(db_path, result, "streamlit")
+        database.save_prediction(db_path, result["inputs"], result["probability"], result["prediction"])
         probability = result["probability"]
         if result["prediction"]:
             st.error(f"FAILURE expected - stop the process and inspect the machine "
@@ -68,40 +68,15 @@ if submitted:
         c1.metric("Temperature difference", f"{derived['temp_diff_k']:.1f} K")
         c2.metric("Power", f"{derived['power_w']:.0f} W")
         c3.metric("Tool strain", f"{derived['strain_min_nm']:.0f} min*Nm")
-        if result["out_of_range_fields"]:
-            labels = ", ".join(FIELD_LABELS[name] for name in result["out_of_range_fields"])
-            st.warning(f"Outside the training data range: {labels}. The prediction is less reliable.")
 
 st.subheader("History")
-only = st.radio("Show", ["all", "failures", "no failures"], horizontal=True, key="filter")
-filter_value = {"all": None, "failures": 1, "no failures": 0}[only]
-history = database.get_history(db_path, 50, prediction=filter_value)
+history = database.get_history(db_path)
 if history:
     frame = pd.DataFrame(history)
     frame["created_at"] = [
         datetime.fromisoformat(t).astimezone().strftime("%Y-%m-%d %H:%M:%S")
         for t in frame["created_at"]
     ]
-    st.dataframe(
-        frame[["id", "created_at", "source", "probability", "prediction", "out_of_range", "input_json"]],
-        hide_index=True,
-    )
+    st.dataframe(frame[["id", "created_at", "probability", "prediction", "input_json"]], hide_index=True)
 else:
     st.info("No predictions yet.")
-st.download_button(
-    "Export history to CSV",
-    database.history_csv_text(db_path),
-    file_name="predictions.csv",
-    mime="text/csv",
-)
-
-with st.expander("Model information"):
-    st.write(f"**Model:** {card['model']} ({card['feature_set']} features)")
-    st.write(f"**Model id:** `{card['model_id']}`, trained {card['trained_at']}")
-    st.write(f"**Threshold:** {card['threshold']:.3f} (cost of a missed failure : false alarm "
-             f"= {card['cost_ratio_fn_fp']}:1)")
-    test = card["test_metrics"]
-    st.write(
-        f"**Test set:** PR-AUC {test['pr_auc']:.3f}, recall {test['recall']:.3f}, "
-        f"precision {test['precision']:.3f}, {test['fp_per_1000']:.1f} false alarms per 1000 runs"
-    )

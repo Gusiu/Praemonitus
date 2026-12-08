@@ -33,12 +33,6 @@ def test_power_failure_prediction_and_history(app):
     assert len(app.dataframe[0].value) == 1
 
 
-def test_out_of_range_warning(app):
-    app.number_input(key="air_temp_k").set_value(310.0)
-    app.button[0].click().run()
-    assert any("Outside the training data range" in w.value for w in app.warning)
-
-
 def test_rejects_negative_tool_wear(app):
     app.number_input(key="tool_wear_min").set_value(-5.0)
     app.button[0].click().run()

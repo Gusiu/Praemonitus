@@ -46,7 +46,7 @@ pip install -r requirements.txt
 
 ## Usage
 
-Web interface (form, result, history, CSV export, model information):
+Web interface (form, result, history):
 
 ```bash
 streamlit run app.py

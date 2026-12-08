@@ -93,7 +93,9 @@ def test_normal_run_can_be_saved(model_and_card, tmp_path):
     result = predict(*model_and_card, values)
     assert result["prediction"] == 0
     assert result["out_of_range_fields"] == []
-    record_id = database.save_prediction(tmp_path / "p.db", result, "cli")
+    record_id = database.save_prediction(
+        tmp_path / "p.db", result["inputs"], result["probability"], result["prediction"]
+    )
     assert database.get_history(tmp_path / "p.db")[0]["id"] == record_id
 
 
