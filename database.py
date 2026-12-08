@@ -107,10 +107,3 @@ def history_csv_text(db_path):
     # Values by column name, so they always match the header.
     writer.writerows([row[column] for column in COLUMNS] for row in rows)
     return buffer.getvalue()
-
-
-def export_csv(db_path, path):
-    """Write the whole history to a CSV file and return the number of rows."""
-    text = history_csv_text(db_path)
-    Path(path).write_text(text, encoding="utf-8")
-    return text.count("\n") - 1

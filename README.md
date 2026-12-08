@@ -52,17 +52,8 @@ Web interface (form, result, history, CSV export, model information):
 streamlit run app.py
 ```
 
-Console:
-
-```bash
-python cli.py                       # interactive, asks again on invalid values
-python cli.py --history 10          # last 10 predictions
-python cli.py --export history.csv  # export the history to CSV
-python cli.py --batch tests/data/demo_runs.csv
-```
-
 Predictions are stored in `predictions.db` (ignored by git); set the
-`PRAEMONITUS_DB` environment variable or `--db` to use another file.
+`PRAEMONITUS_DB` environment variable to use another file.
 
 ## Reproducing the model
 
@@ -91,14 +82,13 @@ pytest
 
 Data checksum, absence of leakage, derived feature formulas, input
 validation, model save and reload (including rejection of a modified file),
-predictor, database (including an SQL injection attempt), console interface
-and the Streamlit app (`streamlit.testing.v1.AppTest`).
+predictor, database (including an SQL injection attempt) and the Streamlit
+app (`streamlit.testing.v1.AppTest`).
 
 ## Structure
 
 ```
 app.py                  Streamlit interface
-cli.py                  console interface
 database.py             SQLite log of predictions
 ml/data.py              loading, checksum, split, derived features, data checks
 ml/train.py             pipeline, model comparison, threshold, final model, model card
@@ -108,7 +98,6 @@ models/                 model.joblib and model_card.json
 notebooks/              analysis_and_model.ipynb
 data/raw/ai4i2020.csv   original data; data/SOURCE.md attribution
 tests/                  pytest suite
-tests/data/             sample batch input for cli.py --batch
 .github/workflows/      CI: pytest on GitHub Actions
 ```
 

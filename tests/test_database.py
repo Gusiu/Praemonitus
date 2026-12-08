@@ -39,17 +39,6 @@ def test_save_and_history(db):
     assert len(database.get_history(db, 1)) == 1
 
 
-def test_export_csv(db, tmp_path):
-    save(db, 0)
-    save(db, 1, source="batch")
-    out = tmp_path / "history.csv"
-    assert database.export_csv(db, out) == 2
-    with open(out, newline="", encoding="utf-8") as handle:
-        rows = list(csv.DictReader(handle))
-    assert [r["source"] for r in rows] == ["cli", "batch"]
-    assert list(rows[0]) == database.COLUMNS
-
-
 def test_export_follows_columns_not_table_order(tmp_path):
     # A table with the same columns in another order must still export under the right headers.
     db = tmp_path / "reordered.db"
