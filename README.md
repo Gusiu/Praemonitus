@@ -8,7 +8,7 @@ machine first. Course project for *Artificial Intelligence Systems*.
 The model is trained in a Jupyter notebook on the public AI4I 2020 Predictive
 Maintenance Dataset. The Streamlit application checks the input, returns the
 failure probability and a decision, stores every prediction in SQLite and
-shows the history.
+shows the history. The notebook and the application interface are in Polish.
 
 ## Result
 

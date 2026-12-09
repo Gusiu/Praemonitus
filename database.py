@@ -39,7 +39,7 @@ def connect(db_path):
     columns = [row["name"] for row in conn.execute("PRAGMA table_info(predictions)")]
     if columns != COLUMNS:
         conn.close()
-        raise ValueError(f"{db_path} was created by an older version of Praemonitus; delete it or set PRAEMONITUS_DB")
+        raise ValueError(f"Plik {db_path} utworzyła starsza wersja Praemonitus; usuń go albo ustaw PRAEMONITUS_DB")
     return conn
 
 
