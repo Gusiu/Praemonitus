@@ -1,15 +1,18 @@
 """Testy aplikacji: sprawdzanie danych, zapisany model, baza danych i interfejs Streamlit."""
 
 import json
+import sqlite3
 from contextlib import closing
 from pathlib import Path
 
 import joblib
+import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
 import app
 import database
+from features import compute_derived
 
 APP = str(Path(__file__).resolve().parent.parent / "app.py")
 # Poprawny przebieg: wartości początkowe formularza.
@@ -33,6 +36,20 @@ def test_valid_input_has_no_errors():
 )
 def test_impossible_value_is_rejected(name, value, message):
     assert app.check_input({**VALID, name: value}) == [message]
+
+
+def test_too_large_values_are_rejected():
+    # Iloczyn 1e200 * 1e200 nie mieści się we float, więc moc byłaby nieskończona.
+    huge = {**VALID, "torque_nm": 1e200, "rotational_speed_rpm": 1e200}
+    assert app.check_input(huge) == ["Values too large: power or tool strain is not a finite number"]
+
+
+def test_derived_features_follow_the_formulas():
+    # Wartości oczekiwane policzone ręcznie: 310 - 300, 40 * 1500 * 2 * pi / 60, 100 * 40.
+    derived = compute_derived(pd.DataFrame([VALID])).iloc[0]
+    assert derived["temp_diff_k"] == pytest.approx(10.0)
+    assert derived["power_w"] == pytest.approx(6283.185, abs=0.001)
+    assert derived["strain_min_nm"] == pytest.approx(4000.0)
 
 
 def test_saved_model_predicts_known_runs():
@@ -71,6 +88,19 @@ def test_only_time_input_and_result_are_stored(tmp_path):
     with closing(database.connect(tmp_path / "test.db")) as conn:
         columns = [row["name"] for row in conn.execute("PRAGMA table_info(predictions)")]
     assert columns == ["id", "created_at", "input_json", "probability", "prediction"]
+
+
+def test_database_from_older_version_is_reported(tmp_path):
+    # Tabela z wersji 1.x ma dodatkowe kolumny NOT NULL, których nowy zapis nie wypełnia.
+    db = tmp_path / "old.db"
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute(
+            "CREATE TABLE predictions (id INTEGER PRIMARY KEY, created_at TEXT NOT NULL,"
+            " model_id TEXT NOT NULL, input_json TEXT NOT NULL, probability REAL NOT NULL,"
+            " prediction INTEGER NOT NULL)"
+        )
+    with pytest.raises(ValueError, match="older version"):
+        database.save_prediction(db, {"type": "M"}, 0.1, 0)
 
 
 @pytest.fixture

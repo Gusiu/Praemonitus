@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS predictions (
   prediction INTEGER NOT NULL
 )
 """
+COLUMNS = ["id", "created_at", "input_json", "probability", "prediction"]
 
 
 def connect(db_path):
@@ -34,6 +35,11 @@ def connect(db_path):
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     conn.execute(SCHEMA)
+    # CREATE TABLE IF NOT EXISTS zostawia tabelę z wersji 1.x, która ma inne kolumny.
+    columns = [row["name"] for row in conn.execute("PRAGMA table_info(predictions)")]
+    if columns != COLUMNS:
+        conn.close()
+        raise ValueError(f"{db_path} was created by an older version of Praemonitus; delete it or set PRAEMONITUS_DB")
     return conn
 
 

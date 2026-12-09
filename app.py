@@ -7,6 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 import joblib
+import numpy as np
 import pandas as pd
 import streamlit as st
 
@@ -43,6 +44,9 @@ def check_input(values):
     for name in ["torque_nm", "tool_wear_min"]:
         if values[name] < 0:
             errors.append(f"{FIELD_LABELS[name]}: must be 0 or more")
+    # Bardzo duże liczby dają nieskończoną moc albo obciążenie, a model nie przyjmuje nieskończoności.
+    if not np.isfinite(compute_derived(pd.DataFrame([values])).to_numpy()).all():
+        errors.append("Values too large: power or tool strain is not a finite number")
     return errors
 
 
