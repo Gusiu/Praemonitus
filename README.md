@@ -5,9 +5,10 @@ from the parameters of a machining run, whether the run will end with a
 machine failure, so that maintenance can stop the process and inspect the
 machine first. Course project for *Artificial Intelligence Systems*.
 
-The model is trained on the public AI4I 2020 Predictive Maintenance Dataset.
-The application validates the input, returns the failure probability and a
-decision, stores every call in SQLite and shows the history.
+The model is trained in a Jupyter notebook on the public AI4I 2020 Predictive
+Maintenance Dataset. The Streamlit application checks the input, returns the
+failure probability and a decision, stores every prediction in SQLite and
+shows the history.
 
 ## Result
 
@@ -46,42 +47,29 @@ pip install -r requirements.txt
 
 ## Usage
 
-Web interface (form, result, history, CSV export, model information):
+Web interface (form, result, history):
 
 ```bash
 streamlit run app.py
 ```
 
-Console:
-
-```bash
-python cli.py                       # interactive, asks again on invalid values
-python cli.py --history 10          # last 10 predictions
-python cli.py --export history.csv  # export the history to CSV
-python cli.py --batch tests/data/demo_runs.csv
-```
-
 Predictions are stored in `predictions.db` (ignored by git); set the
-`PRAEMONITUS_DB` environment variable or `--db` to use another file.
+`PRAEMONITUS_DB` environment variable to use another file.
 
-## Reproducing the model
+## Training the model
 
-```bash
-python -m ml.train
-```
-
-It verifies the SHA-256 of `data/raw/ai4i2020.csv`, splits the data, compares
-the models with cross-validation, tunes the threshold, evaluates the frozen
-choice on the test set and writes `models/model.joblib` and
-`models/model_card.json`. Training is deterministic (`random_state=42`); the
-card also stores the file hash, which the application checks before loading.
-
-The full analysis is in `notebooks/analysis_and_model.ipynb`, committed with
-its outputs. To execute it again:
+The notebook `notebooks/analysis_and_model.ipynb` is committed with its
+outputs. It checks the data, splits them into training and test sets,
+analyses the training set, compares five models with cross-validation,
+chooses the decision threshold, evaluates the chosen model once on the test
+set and saves it to `models/model.joblib`. Training is deterministic
+(`random_state=42`). To run it again:
 
 ```bash
 jupyter nbconvert --to notebook --execute --inplace notebooks/analysis_and_model.ipynb
 ```
+
+The figures are saved to `reports/figures/` (ignored by git).
 
 ## Tests
 
@@ -89,26 +77,20 @@ jupyter nbconvert --to notebook --execute --inplace notebooks/analysis_and_model
 pytest
 ```
 
-Data checksum, absence of leakage, derived feature formulas, input
-validation, model save and reload (including rejection of a modified file),
-predictor, database (including an SQL injection attempt), console interface
-and the Streamlit app (`streamlit.testing.v1.AppTest`).
+Input checks, the saved model on two known runs, the database (including an
+SQL injection attempt) and the Streamlit app
+(`streamlit.testing.v1.AppTest`).
 
 ## Structure
 
 ```
-app.py                  Streamlit interface
-cli.py                  console interface
+app.py                  Streamlit interface: form, input checks, prediction, history
 database.py             SQLite log of predictions
-ml/data.py              loading, checksum, split, derived features, data checks
-ml/train.py             pipeline, model comparison, threshold, final model, model card
-ml/evaluate.py          metrics, cost scorer, plots, error analysis
-ml/predictor.py         input checks, model loading, prediction
-models/                 model.joblib and model_card.json
-notebooks/              analysis_and_model.ipynb
+features.py             column names and derived features (notebook and app)
+notebooks/              analysis_and_model.ipynb: analysis, training, evaluation
+models/model.joblib     trained pipeline and decision threshold
 data/raw/ai4i2020.csv   original data; data/SOURCE.md attribution
-tests/                  pytest suite
-tests/data/             sample batch input for cli.py --batch
+tests/test_app.py       pytest suite
 .github/workflows/      CI: pytest on GitHub Actions
 ```
 
