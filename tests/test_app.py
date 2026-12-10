@@ -27,11 +27,11 @@ def test_valid_input_has_no_errors():
 @pytest.mark.parametrize(
     ("name", "value", "message"),
     [
-        ("air_temp_k", 0.0, "Air temperature [K]: must be greater than 0"),
-        ("process_temp_k", -1.0, "Process temperature [K]: must be greater than 0"),
-        ("rotational_speed_rpm", 0.0, "Rotational speed [rpm]: must be greater than 0"),
-        ("torque_nm", -0.1, "Torque [Nm]: must be 0 or more"),
-        ("tool_wear_min", -5.0, "Tool wear [min]: must be 0 or more"),
+        ("air_temp_k", 0.0, "Temperatura powietrza [K]: wartość musi być większa od 0"),
+        ("process_temp_k", -1.0, "Temperatura procesu [K]: wartość musi być większa od 0"),
+        ("rotational_speed_rpm", 0.0, "Prędkość obrotowa [obr./min]: wartość musi być większa od 0"),
+        ("torque_nm", -0.1, "Moment obrotowy [Nm]: wartość nie może być ujemna"),
+        ("tool_wear_min", -5.0, "Zużycie narzędzia [min]: wartość nie może być ujemna"),
     ],
 )
 def test_impossible_value_is_rejected(name, value, message):
@@ -41,7 +41,7 @@ def test_impossible_value_is_rejected(name, value, message):
 def test_too_large_values_are_rejected():
     # Iloczyn 1e200 * 1e200 nie mieści się we float, więc moc byłaby nieskończona.
     huge = {**VALID, "torque_nm": 1e200, "rotational_speed_rpm": 1e200}
-    assert app.check_input(huge) == ["Values too large: power or tool strain is not a finite number"]
+    assert app.check_input(huge) == ["Za duże wartości: moc albo obciążenie narzędzia nie jest liczbą skończoną"]
 
 
 def test_derived_features_follow_the_formulas():
@@ -99,7 +99,7 @@ def test_database_from_older_version_is_reported(tmp_path):
             " model_id TEXT NOT NULL, input_json TEXT NOT NULL, probability REAL NOT NULL,"
             " prediction INTEGER NOT NULL)"
         )
-    with pytest.raises(ValueError, match="older version"):
+    with pytest.raises(ValueError, match="starsza wersja"):
         database.save_prediction(db, {"type": "M"}, 0.1, 0)
 
 
@@ -116,7 +116,7 @@ def ui(tmp_path, monkeypatch):
 def test_form_renders(ui):
     assert ui.title[0].value == "Praemonitus"
     assert len(ui.number_input) == 5
-    assert ui.info[0].value == "No predictions yet."
+    assert ui.info[0].value == "Nie ma jeszcze zapisanych predykcji."
 
 
 def test_power_failure_prediction_and_history(ui):
@@ -124,13 +124,14 @@ def test_power_failure_prediction_and_history(ui):
     ui.number_input(key="torque_nm").set_value(15.0)
     ui.button[0].click().run()
     assert not ui.exception
-    assert any("FAILURE expected" in e.value for e in ui.error)
+    assert any("Przewidywana AWARIA" in e.value for e in ui.error)
     assert len(ui.dataframe) == 1
     assert len(ui.dataframe[0].value) == 1
+    assert list(ui.dataframe[0].value.columns) == ["nr", "czas", "prawdopodobieństwo", "awaria", "dane wejściowe"]
 
 
 def test_rejects_negative_tool_wear(ui):
     ui.number_input(key="tool_wear_min").set_value(-5.0)
     ui.button[0].click().run()
-    assert any("Tool wear" in e.value for e in ui.error)
-    assert ui.info[0].value == "No predictions yet."
+    assert any("Zużycie narzędzia" in e.value for e in ui.error)
+    assert ui.info[0].value == "Nie ma jeszcze zapisanych predykcji."
